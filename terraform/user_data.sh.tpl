@@ -204,7 +204,7 @@ echo "JUPYTERHUB_CRYPT_KEY=$(openssl rand -hex 32)" >> /etc/jupyterhub/jupyterhu
 # go-jupyter-refresh-allowlist fetches, extracts, and replaces
 # /etc/jupyterhub/github_allowed_users.txt atomically (refusing an empty or
 # sharply shrunken list); the hub reads that file at every login, so the
-# hourly timer below keeps access in step with users.yaml with no restart.
+# half-hourly timer below keeps access in step with users.yaml with no restart.
 # First run here, before the hub starts; a failure leaves the list empty and
 # OAuth rejects everyone until the timer succeeds.
 install -m 0755 "$REPO_DIR/scripts/go-jupyter-refresh-allowlist" /usr/local/sbin/go-jupyter-refresh-allowlist
@@ -356,7 +356,7 @@ systemctl enable --now jupyterhub.service
 # login finds it; the sync timer (installed below, ~5 min) keeps it current.
 install -m 0755 "$REPO_DIR/scripts/go-jupyter-link-skills" /usr/local/sbin/go-jupyter-link-skills
 /usr/local/sbin/go-jupyter-link-skills --update-store || echo "WARN: skill store clone failed at first boot; the sync timer retries" >&2
-# Allowlist refresh timer (hourly; the script is installed above, before the hub starts).
+# Allowlist refresh timer (half-hourly; the script is installed above, before the hub starts).
 install -m 0644 "$REPO_DIR/systemd/go-jupyter-refresh-allowlist.service" /etc/systemd/system/go-jupyter-refresh-allowlist.service
 install -m 0644 "$REPO_DIR/systemd/go-jupyter-refresh-allowlist.timer" /etc/systemd/system/go-jupyter-refresh-allowlist.timer
 systemctl daemon-reload

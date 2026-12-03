@@ -25,7 +25,7 @@
 #   --authorization  override GO_JUPYTER_ALLOWLIST_AUTHORIZATION
 #   --allowlist      the file to compare with and replace (default: the hub's)
 #
-# Runs as root from the hourly timer (go-jupyter-refresh-allowlist.timer), from
+# Runs as root from the half-hourly timer (go-jupyter-refresh-allowlist.timer), from
 # cloud-init before the hub first starts, and by hand. Exit 0 when the list is
 # current or was replaced; 1 when it was not replaced because of a guard; 2 on
 # a fetch or extraction failure (the old list stays).

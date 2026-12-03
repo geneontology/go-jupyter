@@ -89,7 +89,7 @@ JupyterLab with a terminal. Each gets a real Unix account on a shared host.
 Who may sign in with GitHub comes from go-site's `metadata/users.yaml`: with
 `allowlist_authorization` set (GO uses `go-ai-hub`), the entries whose
 `authorizations.<key>.allow-login` is true; with it empty, every entry that has
-a GitHub handle. `go-jupyter-refresh-allowlist` rebuilds the list hourly and
+a GitHub handle. `go-jupyter-refresh-allowlist` rebuilds the list every half hour and
 the hub reads it at every sign-in, so adding or removing someone is an edit to
 `users.yaml` and nothing on the box. A removed person keeps their home and any
 running server; their next sign-in is refused.
@@ -513,7 +513,7 @@ cloud-init (never committed, never in the repo's history):
 - **Adding or removing a curator (since 2026-10-12).** One edit in go-site
   `metadata/users.yaml`: a `go-ai-hub` block under the person's
   `authorizations` (`allow-login: true`; `allow-admin: true` for drop-box
-  maintainers). The hub follows within the hour (`sudo
+  maintainers). The hub follows within about 35 minutes (`sudo
   go-jupyter-refresh-allowlist` to apply at once) and the drop box's CI check
   reads the file live. Two things do not follow by themselves: the drop-box
   team that gives write access (`gh api -X PUT

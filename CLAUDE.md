@@ -264,13 +264,13 @@ this file for the operating rules.
   every process of their session. Changing the scopes makes GitHub re-ask
   every user for consent at their next sign-in.
 - **Who may sign in is `users.yaml`, filtered on one authorization, read at
-  every login (#83).** `go-jupyter-refresh-allowlist` (hourly timer, and by
+  every login (#83).** `go-jupyter-refresh-allowlist` (half-hourly timer, and by
   hand) rebuilds `/etc/jupyterhub/github_allowed_users.txt` from go-site's
   `metadata/users.yaml`, keeping entries whose
   `authorizations.<GO_JUPYTER_ALLOWLIST_AUTHORIZATION>.allow-login` is true
   (`go-ai-hub` on GO's box; empty admits every GitHub handle). The hub checks
-  that file at each sign-in, so a change in `users.yaml` is live within the
-  hour, no restart; a removed person keeps their home, is refused at their
+  that file at each sign-in, so a change in `users.yaml` is live within about
+  35 minutes, no restart; a removed person keeps their home, is refused at their
   next sign-in, and keeps a running server until the next hub restart. The
   script never writes an empty list and refuses one that lost more than half
   the names unless `--force`; `--dry-run --source <raw URL of a branch>`

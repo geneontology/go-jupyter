@@ -46,7 +46,7 @@ On the box it is driven by `go-jupyter-refresh-allowlist`:
    change is live at once; no restart.
 
 It runs from cloud-init before the hub first starts, from
-`go-jupyter-refresh-allowlist.timer` every hour, and by hand.
+`go-jupyter-refresh-allowlist.timer` every half hour, and by hand.
 `--dry-run` prints who would be added and removed and which removed names have
 a home on the box; `--source <raw URL or file>` previews a `users.yaml` branch
 before it merges. Pass `GO_JUPYTER_REPO=<checkout>` to run it from a laptop

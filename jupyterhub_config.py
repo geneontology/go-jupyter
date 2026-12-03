@@ -341,7 +341,7 @@ if IS_ROOT:
         # 'CY-uniprot' and we want them spawned as 'cy-uniprot'). Subclass
         # rather than fighting traitlets to accept a callable.
         # Who may sign in: the allowlist file, read at EVERY login (not once
-        # at startup), so `go-jupyter-refresh-allowlist` (hourly timer, from
+        # at startup), so `go-jupyter-refresh-allowlist` (half-hourly timer, from
         # go-site users.yaml, filtered on the authorization named in
         # /etc/default/go-jupyter) takes effect without a hub restart, both
         # ways: a name added appears at its next sign-in, a name removed is

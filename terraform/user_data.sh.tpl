@@ -162,6 +162,10 @@ GO_JUPYTER_RESET_DAYS=${reset_days}
 # bucket: the nightly copy does nothing.
 GO_JUPYTER_TRACE_ARCHIVE_BUCKET="${trace_archive_bucket}"
 GO_JUPYTER_TRACE_ARCHIVE_REGION="${trace_archive_region}"
+# The origin certificate: the S3 bundle Caddy's certificate is copied from and
+# the certbot name inside it. Read by go-jupyter-refresh-cert (daily).
+GO_JUPYTER_WILDCARD_CERT_S3_URI="${wildcard_cert_s3_uri}"
+GO_JUPYTER_CERT_DOMAIN="${cert_domain}"
 BACKEND_ENV_EOF
 
 # First-party Claude API key for the 'anthropic' backend (only written when
@@ -504,3 +508,11 @@ ${hostname} {
 CADDYFILE_EOF
 
 systemctl reload caddy || systemctl restart caddy
+
+# The bundle in S3 is renewed on its own schedule; the copy above happens once.
+# This timer repeats it daily and reloads Caddy only when the certificate changed.
+install -m 0755 "$REPO_DIR/scripts/go-jupyter-refresh-cert" /usr/local/sbin/go-jupyter-refresh-cert
+install -m 0644 "$REPO_DIR/systemd/go-jupyter-refresh-cert.service" /etc/systemd/system/go-jupyter-refresh-cert.service
+install -m 0644 "$REPO_DIR/systemd/go-jupyter-refresh-cert.timer" /etc/systemd/system/go-jupyter-refresh-cert.timer
+systemctl daemon-reload
+systemctl enable --now go-jupyter-refresh-cert.timer

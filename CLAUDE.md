@@ -90,7 +90,8 @@ this file for the operating rules.
   (including the generated `JUPYTERHUB_CRYPT_KEY`), `/etc/default/go-jupyter`
   (backend, `GO_JUPYTER_ALLOWLIST_AUTHORIZATION` and `GO_JUPYTER_RESET_DAYS`),
   `go-jupyter-reset-sessions` with its service and timer, `go-jupyter-trace-offsite` (and `go-jupyter-langfuse-rows`, which it calls) with its service and timer
-  (and its `GO_JUPYTER_TRACE_ARCHIVE_BUCKET` / `_REGION` lines in `/etc/default/go-jupyter`), `go-jupyter-trace-sync`, `go-jupyter-redact-transcript` and
+  (and its `GO_JUPYTER_TRACE_ARCHIVE_BUCKET` / `_REGION` lines in `/etc/default/go-jupyter`), `go-jupyter-refresh-cert` with its service and timer
+  (and its `GO_JUPYTER_WILDCARD_CERT_S3_URI` / `GO_JUPYTER_CERT_DOMAIN` lines in `/etc/default/go-jupyter`), `go-jupyter-trace-sync`, `go-jupyter-redact-transcript` and
   `go-jupyter-report-marks` with the trace-sync service and timer, `go-jupyter-session-summary` and the
   SessionEnd hook that runs it (in the managed settings), `/etc/go-jupyter/langfuse.env` (from
   `langfuse_env_path`; placed by hand on a running box) and the
@@ -101,6 +102,15 @@ this file for the operating rules.
   any of them. To change one on a running box, change it in the repo *and* put
   the file in place by hand. Edits to `user_data.sh.tpl` reach only boxes built
   after them; the running instance ignores `user_data` drift (see above).
+- **The origin certificate is a copy of an S3 bundle, and its expiry cannot
+  be seen from outside.** Caddy serves `/etc/go-wildcard/`; the certificate is
+  renewed elsewhere and published to `wildcard_cert_s3_uri`, and
+  `go-jupyter-refresh-cert` (daily timer) copies a newer one in and reloads
+  Caddy. Cloudflare answers visitors with its own certificate, so a lapsed
+  origin certificate shows no symptom (2026-11-19 to 2026-12-09 on GO's box,
+  before the helper existed). When asked whether the box is healthy, read the
+  served certificate on the box and the unit's last result; do not infer
+  either from the site answering (README, "The origin certificate").
 - **One housekeeping rule, one number (since 2026-11): anything nobody has
   touched for `GO_JUPYTER_RESET_DAYS` days is reset.** Servers (idle-culler,
   a hub service with its own role), notebook kernels (`c.Spawner.args`) and

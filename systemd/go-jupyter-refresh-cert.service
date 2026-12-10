@@ -1,0 +1,14 @@
+[Unit]
+Description=go-jupyter: keep Caddy's origin certificate current with the bundle in S3
+Documentation=https://github.com/geneontology/go-jupyter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/go-jupyter
+ExecStart=/usr/local/sbin/go-jupyter-refresh-cert
+# No SuccessExitStatus: a fetch that failed, a bundle that failed a check, or
+# a certificate within two weeks of expiry with nothing newer on offer leaves
+# this unit failed. `systemctl --failed` is where that shows; nothing mails.
+TimeoutStartSec=180

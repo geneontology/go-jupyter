@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+#
+# go-jupyter-refresh-cert — keep Caddy's origin certificate current with the
+# bundle in S3.
+#
+# Caddy serves /etc/go-wildcard/{fullchain,privkey}.pem, a wildcard certificate
+# that is renewed elsewhere and published as a certbot tree (tar.gz) at
+# GO_JUPYTER_WILDCARD_CERT_S3_URI. Cloud-init copies it once at first boot.
+# Without a second copy the box keeps the first certificate until it expires,
+# and nothing shows it: a CDN in front answers visitors with its own
+# certificate. This script repeats the copy whenever the bundle has moved on.
+#
+# What it does, as root, from the daily timer (go-jupyter-refresh-cert.timer)
+# or by hand:
+#   1. streams the bundle into a directory under /run (memory, not disk) with
+#      the box's own AWS identity (the instance role may read that one object);
+#   2. checks the bundle's certificate: it parses, has not expired, covers the
+#      site name in the Caddyfile, its key matches, and it runs later than the
+#      installed one (an older bundle never replaces a newer certificate);
+#   3. if it differs from the installed one, keeps the installed pair as
+#      *.previous, puts the new pair in place (same owner and modes), and has
+#      Caddy validate its configuration (a failure puts the previous pair back);
+#   4. makes sure Caddy serves the installed certificate: asks it on
+#      127.0.0.1:443, reloads it if the answer is another certificate, and
+#      restarts it if a reload did not change the answer. A reload keeps open
+#      connections; a restart drops them for a moment.
+#
+# Usage: go-jupyter-refresh-cert [--dry-run] [--uri S3_URI] [--domain NAME]
+#   --dry-run   fetch and check, say what would change, write nothing, signal nothing
+#   --uri       override GO_JUPYTER_WILDCARD_CERT_S3_URI
+#   --domain    override GO_JUPYTER_CERT_DOMAIN (the name under live/ in the bundle)
+#
+# Exit 0: the installed certificate is current and served. Exit 1: it expires
+# within WARN_DAYS days and the bundle has nothing newer, or Caddy does not
+# serve it even after a restart. Exit 2: the bundle could not be fetched or
+# failed a check; the installed certificate stays. A non-zero exit leaves the
+# unit failed, which is the only signal: nothing sends mail.
+#
+# For a test away from the box: GO_JUPYTER_CERT_DIR, GO_JUPYTER_CADDYFILE,
+# GO_JUPYTER_CERT_OWNER, GO_JUPYTER_CERT_PROBE (host:port) and
+# GO_JUPYTER_CERT_STAGE replace the paths, the owner, the address asked and
+# the staging directory.
+#
+set -euo pipefail
+
+DEST="${GO_JUPYTER_CERT_DIR:-/etc/go-wildcard}"
+CADDYFILE="${GO_JUPYTER_CADDYFILE:-/etc/caddy/Caddyfile}"
+OWNER="${GO_JUPYTER_CERT_OWNER:-caddy}"
+PROBE="${GO_JUPYTER_CERT_PROBE:-127.0.0.1:443}"
+STAGE_BASE="${GO_JUPYTER_CERT_STAGE:-/run}"
+URI="${GO_JUPYTER_WILDCARD_CERT_S3_URI:-}"
+DOMAIN="${GO_JUPYTER_CERT_DOMAIN:-}"
+WARN_DAYS=14
+DRY=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) DRY=1 ;;
+        --uri) URI="${2:?--uri needs a value}"; shift ;;
+        --domain) DOMAIN="${2:?--domain needs a value}"; shift ;;
+        -h|--help) sed -n '3,/^set -euo pipefail/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+        *) echo "go-jupyter-refresh-cert: unknown argument: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+log() { echo "go-jupyter-refresh-cert: $*"; }
+stop() { log "$2" >&2; exit "$1"; }
+not_after() { openssl x509 -in "$1" -noout -enddate | cut -d= -f2; }
+not_after_epoch() { date -d "$(not_after "$1")" +%s; }
+fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2; }
+served_fingerprint() {
+    { echo | timeout 10 openssl s_client -connect "$PROBE" -servername "$HOST" 2>/dev/null \
+        | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2; } || true
+}
+# Up to about ten seconds for Caddy to answer with the wanted certificate.
+serves() {
+    local _
+    for _ in 1 2 3 4 5; do
+        [ "$(served_fingerprint)" = "$1" ] && return 0
+        sleep 2
+    done
+    return 1
+}
+
+[ -n "$URI" ] && [ -n "$DOMAIN" ] \
+    || stop 2 "GO_JUPYTER_WILDCARD_CERT_S3_URI and GO_JUPYTER_CERT_DOMAIN must both be set (/etc/default/go-jupyter)"
+HOST="$(awk '$1 !~ /^#/ && $2 == "{" { print $1; exit }' "$CADDYFILE" 2>/dev/null || true)"
+[ -n "$HOST" ] || stop 2 "no site name found in $CADDYFILE"
+
+STAGE="$(mktemp -d "$STAGE_BASE/go-jupyter-refresh-cert.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir "$STAGE/bundle"
+
+if ! aws s3 cp "$URI" - 2>"$STAGE/fetch.err" | tar xz -C "$STAGE/bundle" 2>>"$STAGE/fetch.err"; then
+    stop 2 "could not fetch or unpack $URI: $(tr '\n' ' ' < "$STAGE/fetch.err" | cut -c1-300)"
+fi
+NEW_CERT="$(readlink -f "$STAGE/bundle/live/$DOMAIN/fullchain.pem" || true)"
+NEW_KEY="$(readlink -f "$STAGE/bundle/live/$DOMAIN/privkey.pem" || true)"
+case "$NEW_CERT" in "$STAGE"/bundle/*) ;; *) NEW_CERT="" ;; esac
+case "$NEW_KEY" in "$STAGE"/bundle/*) ;; *) NEW_KEY="" ;; esac
+[ -s "$NEW_CERT" ] && [ -s "$NEW_KEY" ] \
+    || stop 2 "the bundle has no live/$DOMAIN/fullchain.pem and privkey.pem inside it"
+
+if [ -s "$DEST/fullchain.pem" ] && cmp -s "$NEW_CERT" "$DEST/fullchain.pem" && cmp -s "$NEW_KEY" "$DEST/privkey.pem"; then
+    CHANGE=0
+elif [ -s "$DEST/fullchain.pem" ] && openssl x509 -in "$NEW_CERT" -noout 2>/dev/null \
+        && [ "$(not_after_epoch "$NEW_CERT")" -le "$(not_after_epoch "$DEST/fullchain.pem")" ]; then
+    log "the bundle's certificate (until $(not_after "$NEW_CERT")) does not run later than the installed one; left alone"
+    CHANGE=0
+else
+    openssl x509 -in "$NEW_CERT" -noout 2>/dev/null \
+        || stop 2 "the bundle's fullchain.pem is not a certificate"
+    openssl x509 -in "$NEW_CERT" -noout -checkend 0 >/dev/null \
+        || stop 2 "the bundle's certificate has expired ($(not_after "$NEW_CERT"))"
+    openssl x509 -in "$NEW_CERT" -noout -checkhost "$HOST" | grep -q "does match certificate" \
+        || stop 2 "the bundle's certificate does not cover $HOST"
+    [ "$(openssl x509 -in "$NEW_CERT" -noout -pubkey | openssl sha256)" = "$(openssl pkey -in "$NEW_KEY" -pubout 2>/dev/null | openssl sha256)" ] \
+        || stop 2 "the bundle's key does not match its certificate"
+    CHANGE=1
+fi
+
+if [ "$DRY" -eq 1 ]; then
+    if [ "$CHANGE" -eq 1 ]; then
+        log "would install the certificate valid until $(not_after "$NEW_CERT") (installed: until $([ -s "$DEST/fullchain.pem" ] && not_after "$DEST/fullchain.pem" || echo none))"
+    else
+        log "nothing to install; the installed certificate is valid until $(not_after "$DEST/fullchain.pem")"
+    fi
+    [ "$(served_fingerprint)" = "$(fingerprint "$DEST/fullchain.pem" 2>/dev/null || true)" ] \
+        || log "Caddy is not serving the installed certificate on $PROBE"
+    exit 0
+fi
+
+if [ "$CHANGE" -eq 1 ]; then
+    mkdir -p "$DEST"
+    install -m 0644 -o "$OWNER" -g "$OWNER" "$NEW_CERT" "$DEST/fullchain.pem.new"
+    install -m 0600 -o "$OWNER" -g "$OWNER" "$NEW_KEY" "$DEST/privkey.pem.new"
+    HAD=0
+    if [ -s "$DEST/fullchain.pem" ] && [ -s "$DEST/privkey.pem" ]; then
+        HAD=1
+        cp -pf "$DEST/fullchain.pem" "$DEST/fullchain.pem.previous"
+        cp -pf "$DEST/privkey.pem" "$DEST/privkey.pem.previous"
+    fi
+    mv -f "$DEST/fullchain.pem.new" "$DEST/fullchain.pem"
+    mv -f "$DEST/privkey.pem.new" "$DEST/privkey.pem"
+    if ! caddy validate --config "$CADDYFILE" >"$STAGE/validate.out" 2>&1; then
+        if [ "$HAD" -eq 1 ]; then
+            cp -pf "$DEST/fullchain.pem.previous" "$DEST/fullchain.pem"
+            cp -pf "$DEST/privkey.pem.previous" "$DEST/privkey.pem"
+        fi
+        stop 2 "caddy rejects its configuration with the new certificate; the previous pair is back: $(tail -1 "$STAGE/validate.out" | cut -c1-200)"
+    fi
+    log "installed the certificate valid until $(not_after "$DEST/fullchain.pem")"
+fi
+
+if systemctl is-active --quiet caddy; then
+    WANT="$(fingerprint "$DEST/fullchain.pem")"
+    if [ "$(served_fingerprint)" != "$WANT" ]; then
+        systemctl reload caddy
+        if serves "$WANT"; then
+            log "caddy reloaded; it serves the installed certificate"
+        else
+            log "caddy still serves another certificate after a reload; restarting it"
+            systemctl restart caddy
+            serves "$WANT" || stop 1 "caddy does not serve the installed certificate on $PROBE even after a restart"
+            log "caddy restarted; it serves the installed certificate"
+        fi
+    fi
+else
+    log "caddy is not running; nothing to reload"
+fi
+
+LEFT=$(( ( $(not_after_epoch "$DEST/fullchain.pem") - $(date +%s) ) / 86400 ))
+[ "$LEFT" -ge "$WARN_DAYS" ] \
+    || stop 1 "the installed certificate expires in $LEFT days ($(not_after "$DEST/fullchain.pem")) and $URI has nothing newer"
+log "current: valid until $(not_after "$DEST/fullchain.pem") ($LEFT days), served on $PROBE for $HOST"

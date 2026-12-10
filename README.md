@@ -55,8 +55,9 @@ gradually, and ground exercises in familiar curation tasks.
   template.
 - **Caddy** terminates TLS using a wildcard cert bundle you supply from S3
   (`wildcard_cert_s3_uri`), fetched at boot via the instance IAM role so the
-  private key never touches Terraform state. (Per-host Let's Encrypt is not
-  wired in this version.)
+  private key never touches Terraform state, and checked against the bundle
+  every day after that (`go-jupyter-refresh-cert`; operating notes, "The
+  origin certificate"). (Per-host Let's Encrypt is not wired in this version.)
 - **Starter templates** (`user-templates/`) are plain files (skills, docs,
   dotfiles) copied into a user's home on first login. A systemd timer keeps the
   skills in sync with the repo.
@@ -568,6 +569,30 @@ cloud-init (never committed, never in the repo's history):
   `bind_url`, so the proxy listens on all interfaces; only the security group
   (80/443/22) keeps it off the internet. Caddy reaches it at `127.0.0.1:8000`,
   so binding it to loopback is a safe hardening if you tighten further.
+- **The origin certificate is a copy, refreshed daily.** Caddy serves
+  `/etc/go-wildcard/{fullchain,privkey}.pem`, copied from the bundle at
+  `wildcard_cert_s3_uri`. Nothing on the box renews that certificate; whoever
+  renews it publishes a new bundle, and `go-jupyter-refresh-cert` (daily
+  timer) fetches it, checks it (in date, covers the hostname, key matches,
+  runs later than the installed one), puts it in place, keeps the pair it
+  replaced as `*.previous`, and reloads Caddy. Every run also asks Caddy on
+  `127.0.0.1:443` which certificate it serves and reloads it, then restarts
+  it, if that is not the installed one. Why a timer: behind a CDN the origin
+  certificate is invisible from outside (visitors get the CDN's own), so an
+  expired one causes no error until the CDN starts checking it; GO's box
+  served an expired certificate from 2026-11-19 to 2026-12-09 without a
+  symptom. The only signal is the unit: it ends failed when the fetch or a
+  check fails, or when the installed certificate is within 14 days of expiry
+  and the bundle has nothing newer (`systemctl --failed`, `journalctl -u
+  go-jupyter-refresh-cert`); nothing sends mail. By hand:
+  `sudo go-jupyter-refresh-cert --dry-run` says what a run would do, and
+  `echo | openssl s_client -connect 127.0.0.1:443 -servername <hostname>
+  2>/dev/null | openssl x509 -noout -enddate` on the box reads what Caddy
+  serves (a request without `-servername` gets no certificate). A box built
+  before this helper needs it placed by hand: the script in
+  `/usr/local/sbin`, the two units in `/etc/systemd/system`, and the
+  `GO_JUPYTER_WILDCARD_CERT_S3_URI` and `GO_JUPYTER_CERT_DOMAIN` lines in
+  `/etc/default/go-jupyter`.
 - **The origin answers only Cloudflare (since 2026-11-06, `web_ingress =
   "cloudflare"`).** With `fronting = "cloudflare"` the hostname resolves to
   the edge, but until November 2026 the security group also let anyone who

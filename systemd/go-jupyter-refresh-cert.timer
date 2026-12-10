@@ -1,0 +1,15 @@
+[Unit]
+Description=go-jupyter: daily check of the origin certificate against the S3 bundle
+Documentation=https://github.com/geneontology/go-jupyter
+
+[Timer]
+# One small S3 read a day. The bundle changes about every 60 days; on the
+# other days the run compares, finds nothing to do, and confirms Caddy is
+# serving the installed certificate. 03:20 UTC is evening in California and
+# before the working day in Europe, for the rare day Caddy has to be reloaded.
+OnCalendar=*-*-* 03:20:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

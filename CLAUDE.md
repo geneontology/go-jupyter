@@ -122,12 +122,19 @@ this file for the operating rules.
   limits and alerts: the box is meant to stay up silently, and the only
   tuning is lowering the number or raising the instance size. Do not add
   a second mechanism or an alert without that decision being revisited.
+  One case for that revisit is on record: the rule covers servers, kernels
+  and Claude sessions, not other processes, and a runaway command in a
+  curator's terminal held three of the four CPUs for nine days unnoticed
+  (2026-11-30 to 2026-12-09; README, "The reset rule").
   The accidental second mechanism, needrestart stopping every transient
   server unit (and the sessions in it) after a library security update, is
   switched off by `etc/needrestart/go-jupyter.conf` (2026-11-06); keep it.
   The session helper acts only on what it can verify (pid, owner, start
   time, a known status value); anything else is logged and skipped, so a
   Claude Code format change makes it do nothing rather than the wrong thing.
+  That has happened once: Claude Code 2.1.321 and later report a status
+  `shell` the helper does not know, so those sessions are logged, skipped
+  and never reset (seen 2026-12-09; `scripts/README.md`).
 - **The transcript archive has an off-box copy, and the box can only add to
   it (#124, 2026-11).** `go-jupyter-trace-offsite` syncs
   `/var/lib/go-jupyter/traces` and the forwarding state to the S3 bucket in
@@ -166,7 +173,13 @@ this file for the operating rules.
   sessions but not that turn. One was measured and is a real gap (the day's
   turns are in the archive and not in Langfuse); whether the rest are lost
   turns or a difference in how turns are counted is not established (#124).
-  Langfuse's totals may therefore run slightly under the archive's.
+  Langfuse's totals may therefore run slightly under the archive's. Measured
+  over the 30 days to 2026-12-03 they did not: 5.67 billion tokens counted
+  from the archive (one count per API request, subagent files included)
+  against Langfuse's 5.68 billion, and $3,887 against $3,902 at list price.
+  Claude Code's own cost figure (`cost-state` entries in a transcript) is not
+  a third source for totals: it ran about 13% above list price and stops at
+  the last time the session wrote it.
 - **A jupyterlab or jupyter-server upgrade is finished by restarting the
   running servers.** `go-jupyter-update` installs the new lock and restarts
   the hub, but each running single-user server keeps the old Python code in
@@ -223,10 +236,16 @@ this file for the operating rules.
   Noctua's public download route (`http://noctua.geneontology.org/download/
   gomodel:<id>/owl`, Turtle despite the name; `/gpad`; no token; HTTP only;
   the same route on noctua-dev), which is what the go-skills `gocam-review`
-  skill uses. The curator's own writes go to noctua-dev with their own token
-  (the `noctua` skill); edits to a production model are the author's, in
-  Noctua, outside the hub. Enforcement on the box is #3; whether production
-  editing could ever be allowed is #49 and stays open.
+  skill uses. Reading production is permissible in general (kltm,
+  2026-12-03): curators review production models from the hub, and sessions
+  also use barista's model search. The `geneontology/noctua-models`
+  repository on GitHub is not a current copy: commits land every 5 minutes
+  and raw files are cached for 5 more, and a review run on it has reported
+  on a version the curator had already changed (go-skills#37).
+  The curator's own writes go to noctua-dev with their own token (the `noctua`
+  skill); edits to a production model are the author's, in Noctua, outside the
+  hub. Enforcement on the box is #3; whether production editing could ever be
+  allowed is #49 and stays open.
 - **A model on noctua-dev that another session touched by mistake is put
   back with minerva's undo, never with an edit (#95, 2026-10-15).** Minerva
   stamps the token holder's ORCID and the day onto a model on every

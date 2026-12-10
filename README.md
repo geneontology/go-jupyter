@@ -220,6 +220,16 @@ cloud-init (never committed, never in the repo's history):
   `touch /etc/go-jupyter/hold-reset` freezes the session half;
   `go-jupyter-reset-sessions --dry-run` shows what it would close now. No
   alert is wired on purpose: the rule is meant to keep the box up silently.
+  What the rule does not reach is a process that is none of the three. From
+  2026-11-30 to 2026-12-09 a `yes` typed into a JupyterLab terminal ran
+  unattended and held about three of the box's four CPUs (itself, the
+  terminal's server reading its output, and the kernel threads between
+  them); every session was slower for nine days and nothing on the box said
+  so. When the hub is reported slow, look there first: `cat
+  /proc/pressure/cpu` (a `some avg10` in the tens means tasks are waiting
+  for a CPU), `/proc/loadavg` against `nproc`, and `ps -eo
+  user,pcpu,etimes,args --sort=-pcpu | head`; a terminal command with days
+  of elapsed time is the tell.
   The one other thing that used to reset everyone was an accident, now
   switched off: Ubuntu's unattended-upgrades runs needrestart after a
   library upgrade, and needrestart "restarts" each service mapping the old
@@ -555,7 +565,14 @@ cloud-init (never committed, never in the repo's history):
   window (on 2026-11-06 39 upgrades had accumulated, Caddy 2.11.4→2.11.9 and
   Node 22.23.2→22.23.4 among them). needrestart runs afterwards and restarts
   daemons such as Caddy and the hub, which running servers survive; the
-  server units it lists as deferred (previous bullets). The Python stack is
+  server units it lists as deferred (previous bullets). The upgrades run
+  between 06:00 and 07:00 UTC (`apt-daily-upgrade`), so that is when the hub
+  restarts on a night that touched a library it maps (three times in the two
+  weeks to 2026-12-09). Nothing reboots the box:
+  `Unattended-Upgrade::Automatic-Reboot` is unset, so a kernel or `libc6`
+  update waits, listed in `/var/run/reboot-required.pkgs`, until an operator
+  reboots in a quiet window (on 2026-12-09: 33 days up, kernel 7.0.0-1014
+  running with 7.0.0-1018 installed). The Python stack is
   pinned by `uv.lock` and never moves on its own. To check it, ask GitHub's
   advisory database per package and installed version, `gh api
   '/advisories?ecosystem=pip&affects=jupyterhub@5.3.0'` (an empty `[]` means

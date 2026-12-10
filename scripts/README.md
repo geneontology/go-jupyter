@@ -96,11 +96,11 @@ stops idle servers and kernels through `jupyterhub_config.py`; README,
 "The reset rule"). Installed to `/usr/local/sbin` by cloud-init and run
 hourly by `go-jupyter-reset-sessions.timer`. It reads the status file
 Claude Code keeps per running process (`~/.claude/sessions/<pid>.json`:
-`status` idle or busy, `statusUpdatedAt` the last turn, `procStart` the
+`status` idle, busy or waiting, `statusUpdatedAt` the last turn, `procStart` the
 process start time) and closes a session only when every check passes: the
 file is a regular file in a directory the account owns, the pid is a live
 `claude` of that account whose start time matches the file (a reused pid
-does not), the status is `idle` and older than the limit, and the process
+does not), the status is `idle` or `waiting` and older than the limit, and the process
 has no child but its MCP server and no CPU use over a 5 s sample. A file
 that fails a check is skipped with a log line; an unknown status value or
 a missing field (a Claude Code version that changed the format) is logged
@@ -124,6 +124,57 @@ from `systemd/` into `/etc/systemd/system/`, `systemctl daemon-reload`,
 once and read it. The server and kernel halves arrive with
 `go-jupyter-update` (it runs `uv sync`, which installs
 `jupyterhub-idle-culler`, and restarts the hub).
+
+Known gap, seen 2026-12-09: Claude Code 2.1.321 and later also write the
+status `shell`. The helper does not know the value, so it logs `unknown
+status 'shell'` on every pass and never resets those sessions (two at the
+time). What `shell` means has not been established, and teaching the helper
+depends on that; until then such a session ends only when its server does.
+A status file left behind by a killed process (`no such process (stale
+file, ...)`) is logged on every pass too and is harmless.
+
+## go-jupyter-refresh-cert — the origin certificate, daily
+
+Keeps `/etc/go-wildcard/{fullchain,privkey}.pem`, the pair Caddy serves,
+current with the certbot bundle at `GO_JUPYTER_WILDCARD_CERT_S3_URI`
+(`/etc/default/go-jupyter`; README, "The origin certificate"). Installed to
+`/usr/local/sbin` by cloud-init and run daily by
+`go-jupyter-refresh-cert.timer`. A run fetches the bundle with the instance
+role into a directory under `/run`, and replaces the installed pair only
+with a certificate that is in date, covers the Caddyfile's site name,
+matches its key and runs later than the installed one; the replaced pair
+stays as `*.previous`. Every run, replacement or not, asks Caddy on
+`127.0.0.1:443` which certificate it serves and reloads it, then restarts
+it, if that is not the installed one. Exit 1 or 2 (certificate within 14
+days of expiry with nothing newer on offer; fetch or check failed) leaves
+the unit failed, which is the only signal.
+
+```sh
+sudo go-jupyter-refresh-cert --dry-run        # fetch and check, say what would change, write nothing
+sudo systemctl start go-jupyter-refresh-cert  # a run now
+journalctl -u go-jupyter-refresh-cert         # one line per run; the reason when it stopped
+systemctl list-timers go-jupyter-refresh-cert.timer
+```
+
+Adding it to a running box: append `GO_JUPYTER_WILDCARD_CERT_S3_URI` (the
+Terraform `wildcard_cert_s3_uri`) and `GO_JUPYTER_CERT_DOMAIN` (the name
+under `live/` in the bundle) to `/etc/default/go-jupyter`, `install -m 0755
+scripts/go-jupyter-refresh-cert /usr/local/sbin/`, install the two units
+from `systemd/` into `/etc/systemd/system/`, `systemctl daemon-reload`,
+`systemctl enable --now go-jupyter-refresh-cert.timer`, then start the
+service once and read its journal line. Done on GO's box on 2026-12-09.
+
+Testing it without a box: `scripts/test-refresh-cert.sh
+scripts/go-jupyter-refresh-cert` runs the helper as the current user
+against a temporary directory, with certificates it generates, an `openssl
+s_server` standing in for Caddy, and stubs for `aws`, `caddy` and
+`systemctl` first on `PATH` (the helper's `GO_JUPYTER_CERT_*` variables
+point it there). It covers the replacement, a reload that does not take, a
+listener holding an older certificate than the files, and each refusal
+(older bundle, key that does not match, expired, wrong name, failed fetch,
+configuration Caddy rejects). On the box the replacement itself first runs
+when the bundle is next renewed; until 2026-12-09 only the no-change path
+had run there.
 
 ## go-jupyter-trace-sync — transcript archive, redaction and Langfuse forwarding
 
